@@ -58,9 +58,7 @@ Thumbs.db
 
 # Locally generated installers and packaged applications
 installer_output/
-*.apk
 *.aab
-*.exe
 *.msi
 
 # Logs and temporary files
