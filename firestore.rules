@@ -1,0 +1,49 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Like the original app, there is no sign-in: anyone with the app can
+    // play. These rules only enforce basic shape. Tighten them (e.g. add
+    // Firebase Anonymous Auth) before using this beyond friends/testing.
+    // Timed games carry time_initial_ms / time_increment_ms (both null for
+    // untimed games). Bounds mirror TimeControl in lib/chess/time_control.dart.
+    function validTime(d) {
+      return d.get('time_initial_ms', null) == null
+        || (d.time_initial_ms is int
+            && d.time_initial_ms >= 10000
+            && d.time_initial_ms <= 10800000
+            && d.get('time_increment_ms', 0) is int
+            && d.get('time_increment_ms', 0) >= 0
+            && d.get('time_increment_ms', 0) <= 180000);
+    }
+
+    match /games/{gameId} {
+      allow read: if true;
+
+      allow create: if request.resource.data.game_status == 'waiting'
+        && request.resource.data.white_player_name is string
+        && request.resource.data.white_player_name.size() >= 2
+        && request.resource.data.white_player_name.size() <= 20
+        && request.resource.data.board_state is list
+        && request.resource.data.board_state.size() == 64
+        && validTime(request.resource.data);
+
+      // The creator can never be swapped out.
+      allow update: if request.resource.data.white_player_name
+                       == resource.data.white_player_name
+        && request.resource.data.board_state.size() == 64
+        // The time control is fixed for the life of the game.
+        && request.resource.data.get('time_initial_ms', null)
+           == resource.data.get('time_initial_ms', null)
+        && request.resource.data.get('time_increment_ms', null)
+           == resource.data.get('time_increment_ms', null);
+
+      allow delete: if true;
+
+      match /moves/{moveId} {
+        allow read, create, delete: if true;
+        allow update: if false;
+      }
+    }
+  }
+}

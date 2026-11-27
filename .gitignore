@@ -1,0 +1,76 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+*.lock.tmp
+
+# Generated platform files
+**/Generated.xcconfig
+**/generated_plugin_registrant.dart
+**/ephemeral/
+**/Flutter/ephemeral/
+**/Flutter/Generated.xcconfig
+**/Flutter/flutter_export_environment.sh
+
+# Android / Gradle
+**/.gradle/
+**/local.properties
+**/captures/
+**/outputs/
+**/.cxx/
+**/.externalNativeBuild/
+android/.kotlin/
+android/app/debug/
+android/app/profile/
+android/app/release/
+
+# Signing keys and local signing configuration
+*.jks
+*.keystore
+key.properties
+key.properties.*
+*.p12
+*.pfx
+
+# Windows build artifacts
+windows/flutter/ephemeral/
+windows/runner/Debug/
+windows/runner/Release/
+windows/runner/x64/
+windows/runner/Win32/
+windows/runner/ARM64/
+
+# IDE and editor files
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Locally generated installers and packaged applications
+installer_output/
+*.apk
+*.aab
+*.exe
+*.msi
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.orig
+
+# Environment variables and local secrets
+.env
+.env.*
+!.env.example
+secrets/
