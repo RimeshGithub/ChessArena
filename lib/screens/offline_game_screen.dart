@@ -6,12 +6,19 @@ import '../widgets/appearance_sheet.dart';
 import '../ai/ai_engine.dart';
 import '../ai/ai_service.dart';
 import '../chess/models.dart';
+import '../analysis/analysis_cache.dart';
+import '../analysis/analysis_models.dart';
+import '../analysis/game_sources.dart';
+import '../analysis/move_class.dart';
 import '../chess/notation.dart';
 import '../offline/offline_controller.dart';
 import '../offline/offline_game.dart';
+import '../services/custom_board_store.dart';
+import '../services/game_history_store.dart';
 import '../services/models.dart' show MoveRecord;
 import '../theme/app_theme.dart';
 import '../theme/board_theme.dart';
+import '../widgets/analyze_game_button.dart';
 import '../widgets/chess_board.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/move_history.dart';
@@ -26,12 +33,16 @@ class OfflineGameScreen extends StatefulWidget {
     required this.playerColor,
     required this.difficulty,
     this.aiService,
-    this.playerName = 'You'
+    this.playerName = 'You',
+    this.customBoard,
   });
 
   final PieceColor playerColor;
   final AiDifficulty difficulty;
   final String playerName;
+
+  /// Play this saved custom board instead of the standard start.
+  final CustomBoard? customBoard;
 
   /// Lets tests (or a future engine) be injected; defaults to the built-in one.
   final AiService? aiService;
@@ -50,8 +61,10 @@ class _OfflineGameScreenState extends State<OfflineGameScreen> {
     _c = OfflineGameController(
       playerColor: widget.playerColor,
       difficulty: widget.difficulty,
+      initialBoard: widget.customBoard?.board,
       ai: widget.aiService,
     );
+    _c.addListener(_syncHistory);
   }
 
   @override
@@ -69,6 +82,15 @@ class _OfflineGameScreenState extends State<OfflineGameScreen> {
   }
 
   // -------------------------------------------------------------- derived
+
+  final HistoryRecorder _history = HistoryRecorder(GameMode.computer);
+
+  /// Saves the finished game to the history (and drops it again on undo).
+  void _syncHistory() => _history.update(
+        isOver: _game.isOver,
+        build: _analyzable,
+        me: _me,
+      );
 
   OfflineGame get _game => _c.game;
   PieceColor get _me => widget.playerColor;
@@ -169,7 +191,10 @@ class _OfflineGameScreenState extends State<OfflineGameScreen> {
     }
     if (!mounted) return;
     unawaited(Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-      builder: (_) => OfflineSetupScreen(playerName: widget.playerName),
+      builder: (_) => OfflineSetupScreen(
+        playerName: widget.playerName,
+        customBoard: widget.customBoard,
+      ),
     )));
   }
 
@@ -222,6 +247,8 @@ class _OfflineGameScreenState extends State<OfflineGameScreen> {
       name: isComputer ? _computerName : widget.playerName,
       color: color,
       board: _game.board,
+      capturedPerPly: [for (final m in _records) m.captured],
+      startBoard: widget.customBoard?.board,
       isTurn: !_game.isOver && _game.turn == color,
       isYou: !isComputer,
     );
@@ -239,8 +266,25 @@ class _OfflineGameScreenState extends State<OfflineGameScreen> {
         const BrandMark(size: 40),
         const SizedBox(width: 10),
         const BrandTitle(fontSize: 26),
-        // const Spacer(),
-        // const AppearanceButton(),
+        if (widget.customBoard != null) ...[
+          const SizedBox(width: 10),
+          Flexible(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                color: AppColors.gold.withValues(alpha: 0.15),
+              ),
+              child: Text(widget.customBoard!.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.gold)),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -321,8 +365,33 @@ class _OfflineGameScreenState extends State<OfflineGameScreen> {
 
   Widget _banner() {
     final o = _outcome();
-    return o == null ? const SizedBox.shrink() : OutcomeBanner(outcome: o);
+    if (o == null) return const SizedBox.shrink();
+    return Column(
+      children: [
+        OutcomeBanner(outcome: o),
+        if (_game.moves.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          AnalyzeGameButton(
+            buildGame: _analyzable,
+            bottom: _me,
+            onClosed: () {
+              if (mounted) setState(() {});
+            },
+          ),
+        ],
+      ],
+    );
   }
+
+  AnalyzableGame _analyzable() => analyzableFromOffline(
+        _game,
+        whiteName: _me == PieceColor.white ? widget.playerName : _computerName,
+        blackName: _me == PieceColor.black ? widget.playerName : _computerName,
+      );
+
+  /// Review verdicts for the move list, once the game has been analysed.
+  List<MoveClass?>? get _classes =>
+      _game.isOver && _game.moves.isNotEmpty ? classesFor(_analyzable()) : null;
 
   Widget _actions() {
     return Row(
@@ -404,6 +473,7 @@ class _OfflineGameScreenState extends State<OfflineGameScreen> {
                 const SizedBox(height: 14),
                 MoveHistoryCard(
                   moves: _records,
+                  classes: _classes,
                   height: (c.maxHeight * 0.3).clamp(100.0, 200.0),
                 ),
               ],
@@ -438,7 +508,11 @@ class _OfflineGameScreenState extends State<OfflineGameScreen> {
             const SizedBox(height: 14),
             _actions(),
             const SizedBox(height: 12),
-            MoveHistoryCard(moves: _records, height: 160),
+            MoveHistoryCard(
+                  moves: _records,
+                  height: 160,
+                  classes: _classes,
+                ),
             const SizedBox(height: 8),
           ],
         ),

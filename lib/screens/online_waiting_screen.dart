@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../chess/time_control.dart';
+import '../lan/lan_protocol.dart' show LanColorChoice;
 import '../services/active_game_tracker.dart';
 import '../services/custom_board_store.dart';
 import '../services/game_repository.dart';
@@ -31,6 +32,7 @@ class OnlineWaitingScreen extends StatefulWidget {
     required this.mode,
     required this.timeControl,
     this.customBoard,
+    this.hostColor = LanColorChoice.white,
   });
 
   final String playerName;
@@ -39,6 +41,9 @@ class OnlineWaitingScreen extends StatefulWidget {
 
   /// Private rooms only: the custom board the game starts from.
   final CustomBoard? customBoard;
+
+  /// Private rooms only: the side the creator wants to play.
+  final LanColorChoice hostColor;
 
   @override
   State<OnlineWaitingScreen> createState() => _OnlineWaitingScreenState();
@@ -87,12 +92,17 @@ class _OnlineWaitingScreenState extends State<OnlineWaitingScreen> {
     if (_error != null) setState(() => _error = null);
     try {
       final id = _quick
-          ? await _repo.createQueueGame(widget.playerName,
-              timeControl: widget.timeControl)
-          : await _repo.createPrivateGame(widget.playerName,
+          ? await _repo.createQueueGame(
+              widget.playerName,
+              timeControl: widget.timeControl,
+            )
+          : await _repo.createPrivateGame(
+              widget.playerName,
               timeControl: widget.timeControl,
               customBoard: widget.customBoard?.board,
-              customBoardName: widget.customBoard?.name);
+              customBoardName: widget.customBoard?.name,
+              hostColor: widget.hostColor,
+            );
       if (!mounted) {
         // Backed out while the room was being created: don't leave it behind.
         unawaited(_repo.cancelWaitingGame(id).then((_) {}, onError: (_) {}));
@@ -106,13 +116,17 @@ class _OnlineWaitingScreenState extends State<OnlineWaitingScreen> {
             .watchQueue(widget.timeControl)
             .listen(_onQueue, onError: (Object _) {});
         _heartbeat = Timer.periodic(
-            queueHeartbeatEvery, (_) => _repo.heartbeat(id));
+          queueHeartbeatEvery,
+          (_) => _repo.heartbeat(id),
+        );
       }
     } catch (_) {
       if (!mounted) return;
-      setState(() => _error = _quick
-          ? 'Could not start searching. Check your connection.'
-          : 'Could not create the room. Check your connection.');
+      setState(
+        () => _error = _quick
+            ? 'Could not start searching. Check your connection.'
+            : 'Could not create the room. Check your connection.',
+      );
     }
   }
 
@@ -130,8 +144,11 @@ class _OnlineWaitingScreenState extends State<OnlineWaitingScreen> {
     if (id == null || _entered || _merging || _leaving) return;
     final me = queue.where((e) => e.id == id).firstOrNull;
     if (me == null) return;
-    final target =
-        pickOpponent(me: me, myName: widget.playerName, queue: queue);
+    final target = pickOpponent(
+      me: me,
+      myName: widget.playerName,
+      queue: queue,
+    );
     if (target != null) _mergeInto(target);
   }
 
@@ -162,9 +179,11 @@ class _OnlineWaitingScreenState extends State<OnlineWaitingScreen> {
     _heartbeat?.cancel();
     _queueSub?.cancel();
     _gameSub?.cancel();
-    Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-      builder: (_) => GameScreen(gameId: id, playerName: widget.playerName),
-    ));
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(
+        builder: (_) => GameScreen(gameId: id, playerName: widget.playerName),
+      ),
+    );
   }
 
   Future<void> _cancelOnAppClose() async {
@@ -288,21 +307,28 @@ class _OnlineWaitingScreenState extends State<OnlineWaitingScreen> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Icon(tc == null ? Icons.all_inclusive_rounded : Icons.timer_outlined,
-            size: 16, color: AppColors.gold),
+        Icon(
+          tc == null ? Icons.all_inclusive_rounded : Icons.timer_outlined,
+          size: 16,
+          color: AppColors.gold,
+        ),
         const SizedBox(width: 6),
-        Text(tc == null ? 'No time limit' : tc.fullLabel,
-            style: const TextStyle(
-                fontWeight: FontWeight.w700, color: AppColors.gold)),
+        Text(
+          tc == null ? 'No time limit' : tc.fullLabel,
+          style: const TextStyle(
+            fontWeight: FontWeight.w700,
+            color: AppColors.gold,
+          ),
+        ),
       ],
     );
   }
 
   Widget _cancelButton(String label) => OutlinedButton.icon(
-        onPressed: _leaving ? null : _cancel,
-        icon: const Icon(Icons.close_rounded),
-        label: Text(_leaving ? 'Cancelling...' : label),
-      );
+    onPressed: _leaving ? null : _cancel,
+    icon: const Icon(Icons.close_rounded),
+    label: Text(_leaving ? 'Cancelling...' : label),
+  );
 
   Widget _searchingBody() {
     return Column(
@@ -317,9 +343,11 @@ class _OnlineWaitingScreenState extends State<OnlineWaitingScreen> {
           ),
         ),
         const SizedBox(height: 22),
-        const Text('Searching for an opponent...',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+        const Text(
+          'Searching for an opponent...',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+        ),
         const SizedBox(height: 6),
         Text(
           'Waiting $_elapsed — the game starts as soon as someone is found',
@@ -342,111 +370,116 @@ class _OnlineWaitingScreenState extends State<OnlineWaitingScreen> {
         child: Center(child: CircularProgressIndicator()),
       );
     }
+    final tc = widget.timeControl;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Row(
           children: [
-            Icon(Icons.lock_outline_rounded, color: AppColors.gold),
-            SizedBox(width: 10),
-            Text('Private Room',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            SizedBox(
+              width: 26,
+              height: 26,
+              child: CircularProgressIndicator(strokeWidth: 3),
+            ),
+            SizedBox(width: 14),
+            Expanded(
+              child: Text(
+                'Waiting for an opponent...',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+              ),
+            ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 10),
         const Text(
-          'Send this Game ID to your friend. Only someone who enters it '
-          'can join.',
-          style: TextStyle(color: AppColors.textMuted),
-        ),
-        const SizedBox(height: 18),
-        const Text(
-          'GAME ID',
-          style: TextStyle(
-            fontSize: 12,
-            letterSpacing: 1.2,
-            fontWeight: FontWeight.w700,
-            color: AppColors.textMuted,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
-          decoration: BoxDecoration(
-            color: AppColors.surfaceHigh.withValues(alpha: 0.7),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.gold.withValues(alpha: 0.6)),
-          ),
-          child: SelectableText(
-            id,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 38,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 8,
-              color: AppColors.gold,
-            ),
-          ),
+          'Your private game is accessible to others via the Game'
+          'ID. It starts as soon as they join.',
+          style: TextStyle(color: AppColors.textMuted, height: 1.4),
         ),
         const SizedBox(height: 14),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: () => _copyId(id),
-                icon: const Icon(Icons.copy_rounded),
-                label: const Text('Copy ID'),
-              ),
+            _InfoChip(
+              Icons.timer_outlined,
+              tc == null ? 'Untimed' : tc.fullLabel,
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => _share(id),
-                icon: const Icon(Icons.share_rounded),
-                label: const Text('Share'),
-              ),
+            _InfoChip(
+              Icons.person_outline_rounded,
+              'You play ${widget.hostColor.label}',
             ),
+            if (widget.customBoard != null)
+              _InfoChip(
+                Icons.grid_view_rounded,
+                'Custom board: ${widget.customBoard!.name}',
+              ),
           ],
         ),
-        const SizedBox(height: 20),
-        if (widget.customBoard != null) ...[
+        const SizedBox(height: 18),
+        _gameIdBox(id),
+        const SizedBox(height: 18),
+        _cancelButton('Cancel'),
+      ],
+    );
+  }
+
+  /// The Game ID to hand to a friend, with copy and share buttons.
+  Widget _gameIdBox(String id) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        color: AppColors.surfaceHigh,
+        border: Border.all(color: AppColors.outline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'SHARE YOUR GAME ID',
+            style: TextStyle(
+              fontSize: 11,
+              letterSpacing: 1.1,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textMuted,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Tell them to choose Private Game and enter:',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+          ),
+          const SizedBox(height: 8),
           Row(
-            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.grid_view_rounded,
-                  size: 16, color: AppColors.gold),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text('Custom board: ${widget.customBoard!.name}',
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w700, color: AppColors.gold)),
+              Expanded(
+                child: SelectableText(
+                  id,
+                  style: const TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 4,
+                    color: AppColors.gold,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Copy',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.copy_rounded, size: 18),
+                onPressed: () => _copyId(id),
+              ),
+              IconButton(
+                tooltip: 'Share',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.share_rounded, size: 18),
+                onPressed: () => _share(id),
               ),
             ],
           ),
-          const SizedBox(height: 8),
         ],
-        _timeChip(),
-        const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2.4),
-            ),
-            const SizedBox(width: 12),
-            Flexible(
-              child: Text('Waiting for your friend to join... $_elapsed',
-                  style: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w600)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 20),
-        _cancelButton('Cancel Room'),
-      ],
+      ),
     );
   }
 
@@ -454,12 +487,17 @@ class _OnlineWaitingScreenState extends State<OnlineWaitingScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Icon(Icons.wifi_off_rounded,
-            size: 44, color: AppColors.textMuted),
+        const Icon(
+          Icons.wifi_off_rounded,
+          size: 44,
+          color: AppColors.textMuted,
+        ),
         const SizedBox(height: 12),
-        Text(_error!,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 16)),
+        Text(
+          _error!,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 16),
+        ),
         const SizedBox(height: 20),
         FilledButton.icon(
           onPressed: _start,
@@ -467,6 +505,43 @@ class _OnlineWaitingScreenState extends State<OnlineWaitingScreen> {
           label: const Text('Try Again'),
         ),
       ],
+    );
+  }
+}
+
+/// Small pill with an icon, like the one on the Hotspot waiting card.
+class _InfoChip extends StatelessWidget {
+  const _InfoChip(this.icon, this.label);
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        color: AppColors.gold.withValues(alpha: 0.15),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: AppColors.gold),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.gold,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

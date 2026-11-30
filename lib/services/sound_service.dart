@@ -1,5 +1,5 @@
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chess/models.dart';
@@ -7,7 +7,12 @@ import '../chess/move_validation.dart';
 
 enum MoveSound { move, capture, check, checkmate, promote, castle }
 
-/// Plays the short chess sound effects (move / capture / check).
+/// Plays the short chess sound effects (move / capture / check) with the
+/// SoLoud audio engine.
+///
+/// SoLoud keeps every effect decoded in memory and mixes overlapping plays
+/// natively, so rapid moves (e.g. the AI replying instantly) never cut each
+/// other off and there is no per-play file loading.
 ///
 /// Failures are swallowed: a missing audio device must never break a game.
 class SoundService {
@@ -35,66 +40,68 @@ class SoundService {
     } catch (_) {}
   }
 
-  // A small pool so rapid moves (e.g. AI replying instantly) can overlap.
-  static const _poolSize = 3;
-  final List<AudioPlayer> _pool = [];
-  int _next = 0;
+  final Map<MoveSound, AudioSource> _sources = {};
   Future<void>? _initFuture;
+  bool _ready = false;
 
   static const _assets = {
-    MoveSound.move: 'sounds/move.mp3',
-    MoveSound.capture: 'sounds/capture.mp3',
-    MoveSound.check: 'sounds/check.mp3',
-    MoveSound.checkmate: 'sounds/checkmate.mp3',
-    MoveSound.promote: 'sounds/promote.mp3',
-    MoveSound.castle: 'sounds/castle.mp3',
+    MoveSound.move: 'assets/sounds/move.mp3',
+    MoveSound.capture: 'assets/sounds/capture.mp3',
+    MoveSound.check: 'assets/sounds/check.mp3',
+    MoveSound.checkmate: 'assets/sounds/checkmate.mp3',
+    MoveSound.promote: 'assets/sounds/promote.mp3',
+    MoveSound.castle: 'assets/sounds/castle.mp3',
   };
 
   Future<void> _init() => _initFuture ??= _doInit();
 
   Future<void> _doInit() async {
     try {
-      for (var i = 0; i < _poolSize; i++) {
-        final p = AudioPlayer();
-        await p.setPlayerMode(PlayerMode.lowLatency);
-        await p.setReleaseMode(ReleaseMode.stop);
-        _pool.add(p);
+      final soloud = SoLoud.instance;
+      if (!soloud.isInitialized) await soloud.init();
+      for (final e in _assets.entries) {
+        try {
+          _sources[e.key] = await soloud.loadAsset(e.value);
+        } catch (err) {
+          debugPrint('SoundService could not load ${e.value}: $err');
+        }
       }
+      _ready = true;
     } catch (e) {
       debugPrint('SoundService init failed: $e');
     }
   }
 
-  /// Does the slow first-time work at app start (creating the players,
-  /// copying the assets out of the bundle, waking the audio backend with a
-  /// silent play) so the very first real move sounds instantly.
-  Future<void> warmUp() async {
-    try {
-      await _init();
-      await AudioCache.instance.loadAll(_assets.values.toList());
-      for (final p in _pool) {
-        await p.setVolume(0);
-        await p.play(AssetSource(_assets[MoveSound.move]!));
-        await p.stop();
-        await p.setVolume(1);
-      }
-    } catch (e) {
-      debugPrint('SoundService warm-up failed: $e');
-    }
-  }
+  /// Starts the audio engine and decodes every effect at app start, so the
+  /// very first real move sounds instantly.
+  Future<void> warmUp() => _init();
 
   Future<void> play(MoveSound sound) async {
     if (!enabled.value) return;
     try {
       await _init();
-      if (_pool.isEmpty) return;
-      final p = _pool[_next];
-      _next = (_next + 1) % _pool.length;
-      await p.stop();
-      await p.play(AssetSource(_assets[sound]!));
+      if (!_ready) return;
+      final source = _sources[sound];
+      if (source == null) return;
+      await SoLoud.instance.play(source);
     } catch (e) {
       debugPrint('SoundService play failed: $e');
     }
+  }
+
+  /// Releases the audio engine (app shutdown).
+  Future<void> dispose() async {
+    try {
+      if (SoLoud.instance.isInitialized) {
+        for (final s in _sources.values) {
+          await SoLoud.instance.disposeSource(s);
+        }
+        SoLoud.instance.deinit();
+      }
+    } catch (_) {}
+    _sources.clear();
+    _ready = false;
+    _initFuture = null;
   }
 
   /// Works out which sound (if any) the change from [before] to [after]

@@ -84,6 +84,24 @@ class ChessBoardView extends StatefulWidget {
   /// Square of the king currently in check (if any) for the red glow.
   final Position? checkedKing;
 
+  /// Where the frame and the squares sit when the board is drawn into a
+  /// [side] x [side] box on a screen with [devicePixelRatio].
+  ///
+  /// Everything is snapped to whole *physical* pixels. Android phones run at
+  /// 2.625x, 2.75x, 3x…; Windows at 1x, 1.25x, 1.5x…. If a square were a
+  /// fractional number of device pixels, neighbouring squares and pieces would
+  /// resample differently and show hairline seams / uneven edges.
+  ///
+  /// Exposed so overlays (arrows, badges) can line up with the squares exactly.
+  static ({double frame, double square, double outer}) layoutFor(
+      double side, double devicePixelRatio) {
+    double snap(double v) =>
+        (v * devicePixelRatio).floorToDouble() / devicePixelRatio;
+    final frame = snap((side * 0.028).clamp(6.0, 16.0));
+    final square = snap((side - frame * 2) / 8);
+    return (frame: frame, square: square, outer: square * 8 + frame * 2);
+  }
+
   @override
   State<ChessBoardView> createState() => _ChessBoardViewState();
 }
@@ -256,17 +274,12 @@ class _ChessBoardViewState extends State<ChessBoardView> {
       final side = constraints.biggest.shortestSide;
       if (!side.isFinite || side <= 0) return const SizedBox.shrink();
 
-      // Snap everything to whole *physical* pixels. Android phones run at
-      // 2.625x, 2.75x, 3x…; Windows at 1x, 1.25x, 1.5x…. If a square were a
-      // fractional number of device pixels, neighbouring squares and pieces
-      // would resample differently and show hairline seams / uneven edges.
-      double snap(double v) => (v * dpr).floorToDouble() / dpr;
-
-      final frame = snap((side * 0.028).clamp(6.0, 16.0));
-      final square = snap((side - frame * 2) / 8);
+      final geometry = ChessBoardView.layoutFor(side, dpr);
+      final frame = geometry.frame;
+      final square = geometry.square;
       if (square <= 0) return const SizedBox.shrink();
       final boardSize = square * 8;
-      final outer = boardSize + frame * 2;
+      final outer = geometry.outer;
 
       return Center(
         child: Container(

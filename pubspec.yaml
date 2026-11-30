@@ -16,7 +16,7 @@ dependencies:
   chessground: ^11.0.0
   share_plus: ^10.1.4
   dartchess: ^0.14.0
-  audioplayers: ^6.1.0
+  flutter_soloud: ^3.1.0
 
 dev_dependencies:
   flutter_test:

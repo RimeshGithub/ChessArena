@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../ai/ai_engine.dart';
 import '../chess/models.dart';
 import '../offline/offline_prefs.dart';
+import '../services/custom_board_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/chess_piece_view.dart';
 import '../widgets/glass_card.dart';
@@ -10,9 +11,13 @@ import 'offline_game_screen.dart';
 
 /// Pick a colour and a difficulty, then start a game against the computer.
 class OfflineSetupScreen extends StatefulWidget {
-  const OfflineSetupScreen({super.key, this.playerName = 'You'});
+  const OfflineSetupScreen(
+      {super.key, this.playerName = 'You', this.customBoard});
 
   final String playerName;
+
+  /// Custom Board Mode: play this saved board against the computer.
+  final CustomBoard? customBoard;
 
   @override
   State<OfflineSetupScreen> createState() => _OfflineSetupScreenState();
@@ -41,6 +46,7 @@ class _OfflineSetupScreenState extends State<OfflineSetupScreen> {
         playerColor: _color,
         difficulty: _level,
         playerName: widget.playerName,
+        customBoard: widget.customBoard,
       ),
     ));
   }
@@ -85,14 +91,16 @@ class _OfflineSetupScreenState extends State<OfflineSetupScreen> {
                         ],
                       ),
                       const SizedBox(height: 8),
-                      const Row(
+                      Row(
                         children: [
                           // Icon(Icons.wifi_off_rounded,
                           //     size: 16, color: AppColors.emerald),
                           // SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              'Play against the AI engine at your level',
+                              widget.customBoard == null
+                                  ? 'Play against the AI engine at your level'
+                                  : 'Custom board: ${widget.customBoard!.name} — play against the AI engine at your level',
                               style: TextStyle(
                                   color: AppColors.textMuted, fontSize: 13),
                             ),

@@ -1,11 +1,13 @@
 import 'dart:math' show Random;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 
 import '../chess/initial_board.dart';
 import '../chess/models.dart';
 import '../chess/time_control.dart';
 import '../chess/timeout_rules.dart';
+import '../lan/lan_protocol.dart' show LanColorChoice;
 import 'matchmaking.dart';
 import 'models.dart';
 
@@ -41,7 +43,12 @@ enum CancelResult { cancelled, started, gone }
 ///                                     doc id is the ID), queue_key and
 ///                                     heartbeat_at (quick-queue rooms only),
 ///                                     is_custom, custom_name, initial_board
-///                                     (custom-board private rooms only)
+///                                     (custom-board private rooms only),
+///                                     host_color ('white' | 'black' |
+///                                     'random', private rooms only: the
+///                                     side the creator asked to play; the
+///                                     seats are assigned when the guest
+///                                     joins)
 ///   games/{gameId}/moves/{moveId}  -> player_name, from_square, to_square,
 ///                                     piece, captured_piece, is_check,
 ///                                     is_checkmate, created_at
@@ -197,7 +204,8 @@ class GameRepository {
   Future<String> createPrivateGame(String playerName,
       {TimeControl? timeControl,
       Board? customBoard,
-      String? customBoardName}) async {
+      String? customBoardName,
+      LanColorChoice hostColor = LanColorChoice.white}) async {
     for (var attempt = 0; attempt < 8; attempt++) {
       final id = _randomGameId();
       final ref = _games.doc(id);
@@ -210,6 +218,7 @@ class GameRepository {
               timeControl,
               {
                 'is_private': true,
+                'host_color': hostColor.name,
                 if (customBoard != null) ...{
                   'is_custom': true,
                   'custom_name': customBoardName,
@@ -239,8 +248,24 @@ class GameRepository {
           data['black_player_name'] != null) {
         return JoinResult.unavailable;
       }
-      if (data['white_player_name'] == playerName) return JoinResult.sameName;
-      tx.update(ref, _activation(playerName));
+      final host = data['white_player_name'] as String;
+      if (host == playerName) return JoinResult.sameName;
+      // The creator waits in the White seat. If they asked to play Black (or
+      // Random came up Black) the two players trade seats as the guest joins.
+      final hostPlaysBlack = switch (
+          LanColorChoice.parse(data['host_color'] as String?)) {
+        LanColorChoice.white => false,
+        LanColorChoice.black => true,
+        LanColorChoice.random => Random().nextBool(),
+      };
+      if (hostPlaysBlack) {
+        tx.update(ref, {
+          ..._activation(host),
+          'white_player_name': playerName,
+        });
+      } else {
+        tx.update(ref, _activation(playerName));
+      }
       return JoinResult.joined;
     });
   }
@@ -278,8 +303,16 @@ class GameRepository {
       .snapshots()
       .map((s) => [for (final d in s.docs) MoveRecord.fromJson(d.data())]);
 
-  /// Writes a move and its history entry atomically. Guarded on the previous
-  /// turn so a stale client can't double-move. Returns false if rejected.
+  /// Writes a move and its history entry atomically. Returns false if the
+  /// server rejected it because the game had already moved on (a stale
+  /// client, or the game ended first).
+  ///
+  /// This is a single batched write rather than a read-then-write
+  /// transaction: one network round trip instead of two, and Firestore shows
+  /// the move to this device's own listeners immediately (so a presence ping
+  /// arriving mid-flight can't snap the piece back). The "is this still the
+  /// position I moved from" guard lives in `firestore.rules`: a move must
+  /// raise `ply` by exactly one on an active game.
   Future<bool> submitMove({
     required GameData game,
     required Board newBoard,
@@ -296,44 +329,42 @@ class GameRepository {
     PieceType? promotion,
     int? whiteTimeMs,
     int? blackTimeMs,
-  }) {
+  }) async {
     final ref = _games.doc(game.id);
-    return _db.runTransaction<bool>((tx) async {
-      final snap = await tx.get(ref);
-      final data = snap.data();
-      if (!snap.exists ||
-          data == null ||
-          data['game_status'] != 'active' ||
-          data['current_turn'] != game.currentTurn.name) {
-        return false;
-      }
-      tx.update(ref, {
-        'board_state': boardToJson(newBoard),
-        'current_turn': nextTurn.name,
-        'game_status': nextStatus.name,
-        'winner': winner,
-        // Clock state after this move (mover's time already includes the
-        // increment); the opponent's clock starts from these values.
-        if (whiteTimeMs != null) 'white_time_ms': whiteTimeMs,
-        if (blackTimeMs != null) 'black_time_ms': blackTimeMs,
-        'ply': ((data['ply'] as num?)?.toInt() ?? 0) + 1,
-        'turn_started_at': FieldValue.serverTimestamp(),
-        'updated_at': FieldValue.serverTimestamp(),
-      });
-      tx.set(ref.collection('moves').doc(), {
-        'player_name': playerName,
-        'move_notation': '$from-$to',
-        'from_square': from,
-        'to_square': to,
-        'piece': piece.name,
-        'captured_piece': captured?.name,
-        'is_check': isCheck,
-        'is_checkmate': isCheckmate,
-        if (promotion != null) 'promotion': promotion.name,
-        'created_at': FieldValue.serverTimestamp(),
-      });
-      return true;
+    final batch = _db.batch();
+    batch.update(ref, {
+      'board_state': boardToJson(newBoard),
+      'current_turn': nextTurn.name,
+      'game_status': nextStatus.name,
+      'winner': winner,
+      // Clock state after this move (mover's time already includes the
+      // increment); the opponent's clock starts from these values.
+      if (whiteTimeMs != null) 'white_time_ms': whiteTimeMs,
+      if (blackTimeMs != null) 'black_time_ms': blackTimeMs,
+      'ply': game.ply + 1,
+      'turn_started_at': FieldValue.serverTimestamp(),
+      'updated_at': FieldValue.serverTimestamp(),
     });
+    batch.set(ref.collection('moves').doc(), {
+      'player_name': playerName,
+      'move_notation': '$from-$to',
+      'from_square': from,
+      'to_square': to,
+      'piece': piece.name,
+      'captured_piece': captured?.name,
+      'is_check': isCheck,
+      'is_checkmate': isCheckmate,
+      if (promotion != null) 'promotion': promotion.name,
+      'created_at': FieldValue.serverTimestamp(),
+    });
+    try {
+      await batch.commit();
+      return true;
+    } on FirebaseException catch (e) {
+      // Rejected by the rules: the game moved on without us.
+      if (e.code == 'permission-denied') return false;
+      rethrow;
+    }
   }
 
   /// Ends a timed game because [flagged] ran out of time. Either player's

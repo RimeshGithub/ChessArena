@@ -15,6 +15,7 @@ class OfflineGameController extends ChangeNotifier {
   OfflineGameController({
     required this.playerColor,
     required this.difficulty,
+    this.initialBoard,
     AiService? ai,
     this.minThinkTime = const Duration(milliseconds: 600),
   }) : _ai = ai ?? AiService() {
@@ -24,18 +25,29 @@ class OfflineGameController extends ChangeNotifier {
   final PieceColor playerColor;
   final AiDifficulty difficulty;
 
+  /// Custom starting position (White to move); null for the standard start.
+  /// Restart returns to this same position.
+  final Board? initialBoard;
+
   /// Even instant replies (Novice) wait this long, so the move doesn't
   /// feel like a glitch and the thinking indicator is actually visible.
   final Duration minThinkTime;
 
   final AiService _ai;
-  OfflineGame _game = OfflineGame();
+  late OfflineGame _game = _freshGame();
   bool _thinking = false;
   bool _disposed = false;
 
   /// Bumped whenever a pending AI result must be thrown away (undo, restart,
   /// dispose). A result is only applied if its token is still current.
   int _token = 0;
+
+  OfflineGame _freshGame() {
+    final start = initialBoard;
+    return start == null
+        ? OfflineGame()
+        : OfflineGame.fromPosition(start, PieceColor.white);
+  }
 
   // ---------------------------------------------------------------- state
 
@@ -78,7 +90,7 @@ class OfflineGameController extends ChangeNotifier {
   void restart() {
     _token++;
     _thinking = false;
-    _game = OfflineGame();
+    _game = _freshGame();
     _notify();
     _maybeStartAi();
   }

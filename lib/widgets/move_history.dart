@@ -1,16 +1,27 @@
 import 'package:flutter/material.dart';
 
+import '../analysis/move_class.dart';
 import '../chess/models.dart';
 import '../services/models.dart';
 import '../theme/app_theme.dart';
 import 'chess_piece_view.dart';
 import 'glass_card.dart';
+import 'move_class_badge.dart';
 
 class MoveHistoryCard extends StatefulWidget {
-  const MoveHistoryCard({super.key, required this.moves, this.height = 190});
+  const MoveHistoryCard({
+    super.key,
+    required this.moves,
+    this.height = 190,
+    this.classes,
+  });
 
   final List<MoveRecord> moves;
   final double height;
+
+  /// The game review's verdict on each move (same order as [moves]); when
+  /// given, a coloured badge is shown beside each analysed move.
+  final List<MoveClass?>? classes;
 
   @override
   State<MoveHistoryCard> createState() => _MoveHistoryCardState();
@@ -92,11 +103,11 @@ class _MoveHistoryCardState extends State<MoveHistoryCard> {
                                       color: AppColors.textMuted,
                                       fontWeight: FontWeight.w600)),
                             ),
-                            Expanded(child: _cell(w, true)),
+                            Expanded(child: _cell(w, true, _classAt(i * 2))),
                             Expanded(
                                 child: b == null
                                     ? const SizedBox()
-                                    : _cell(b, false)),
+                                    : _cell(b, false, _classAt(i * 2 + 1))),
                           ],
                         ),
                       );
@@ -108,7 +119,12 @@ class _MoveHistoryCardState extends State<MoveHistoryCard> {
     );
   }
 
-  Widget _cell(MoveRecord m, bool white) {
+  MoveClass? _classAt(int index) {
+    final c = widget.classes;
+    return (c != null && index < c.length) ? c[index] : null;
+  }
+
+  Widget _cell(MoveRecord m, bool white, MoveClass? cls) {
     final promo = m.promotion == null ? '' : '=${_pieceLetter(m.promotion!)}';
     final suffix = '$promo${m.isCheckmate ? '#' : (m.isCheck ? '+' : '')}';
     return Row(
@@ -131,6 +147,10 @@ class _MoveHistoryCardState extends State<MoveHistoryCard> {
             ),
           ),
         ),
+        if (cls != null) ...[
+          const SizedBox(width: 6),
+          MoveClassBadge(cls: cls, size: 18),
+        ],
       ],
     );
   }

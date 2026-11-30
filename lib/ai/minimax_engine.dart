@@ -6,6 +6,7 @@ import '../chess/dartchess_bridge.dart' show boardToFen;
 import '../chess/models.dart';
 import '../chess/move_validation.dart' show hasCastlingRight;
 import 'ai_engine.dart';
+import 'position_analysis.dart';
 
 /// ChessArena's built-in computer opponent: a pure-Dart alpha-beta searcher.
 ///
@@ -35,6 +36,13 @@ class MinimaxEngine implements ChessAiEngine {
   static AiMove? searchSync(AiRequest request) =>
       _Search().run(request);
 
+  /// Analyses one position for the post-game review: the best move, the
+  /// runner-up, and the score of the move that was actually played, all
+  /// searched to the same depth. Deterministic (bounded by depth and node
+  /// count, never by the clock), so it gives the same answer on every device.
+  static RootAnalysis analyzePosition(AnalysisRequest request) =>
+      _Search().analyze(request);
+
   /// Legal moves under ChessArena's rules, as computed by this engine's own
   /// fast generator. Exposed so tests can prove it agrees with the app's
   /// reference implementation in `move_validation.dart`.
@@ -45,7 +53,7 @@ class MinimaxEngine implements ChessAiEngine {
 // ---------------------------------------------------------------- constants
 
 const int _inf = 32000;
-const int _mate = 30000;
+const int _mate = kMateScore;
 const int _maxPly = 128;
 
 // Piece codes: 1 pawn, 2 knight, 3 bishop, 4 rook, 5 queen, 6 king.
@@ -293,6 +301,10 @@ class _Search {
 
   int _side = 1; // 1 = White to move, -1 = Black
   int _nodes = 0;
+
+  // Node budget used by [analyze]; inactive (and ignored) for normal play.
+  int _nodeLimit = 1 << 40;
+  bool _nodeLimitActive = false;
   bool _stopped = false;
   final Stopwatch _clock = Stopwatch();
   int _limitMs = 1000;
@@ -758,6 +770,8 @@ class _Search {
 
   void _checkTime() {
     if (_clock.elapsedMilliseconds >= _limitMs) _stopped = true;
+    // Analysis only: a deterministic node budget (see [analyze]).
+    if (_nodeLimitActive && _nodes >= _nodeLimit) _stopped = true;
   }
 
   int _pick(int ply, int from, int n) {
@@ -1085,6 +1099,214 @@ class _Search {
     }
     final choice = pool[rng.nextInt(pool.length)];
     return toMove(choice.move, choice.score, lastDepth);
+  }
+
+  // ------------------------------------------------------------- analysis
+
+  /// Material balance in centipawns from [side]'s point of view (no
+  /// positional terms).
+  int _material(int side) {
+    var s = 0;
+    for (var sq = 0; sq < 64; sq++) {
+      final p = b[sq];
+      if (p == 0) continue;
+      s += p > 0 ? _value[p] : -_value[-p];
+    }
+    return s * side;
+  }
+
+  /// Captures-only search on material alone: the balance once the obvious
+  /// exchanges have been played out. Used to tell a real sacrifice from a
+  /// trade. (No stand-pat subtleties while in check: this is a heuristic for
+  /// the post-game review, not part of the playing search.)
+  int _qMat(int alpha, int beta, int ply, int side) {
+    final stand = _material(side);
+    if (ply >= _maxPly - 2 || stand >= beta) return stand;
+    if (stand > alpha) alpha = stand;
+    final n = _gen(ply, side, true);
+    for (var i = 0; i < n; i++) {
+      final m = _pick(ply, i, n);
+      if (b[(m >> 6) & 63].abs() == 6) continue; // never "capture" a king
+      _make(m, ply, side);
+      if (_inCheck(side)) {
+        _unmake(m, ply, side);
+        continue;
+      }
+      final score = -_qMat(-beta, -alpha, ply + 1, -side);
+      _unmake(m, ply, side);
+      if (score >= beta) return score;
+      if (score > alpha) alpha = score;
+    }
+    return alpha;
+  }
+
+  /// Iterative-deepening search of every root move, built for the post-game
+  /// review rather than for playing:
+  ///
+  ///  * it reports the best score, the runner-up's score, and the score of the
+  ///    move that was actually played, **all from the same completed depth**;
+  ///  * it is bounded by depth and a node budget (never by the clock), so the
+  ///    result is identical on a phone and on a PC;
+  ///  * every root move is searched with the window (runner-up, +inf), so the
+  ///    top two scores are exact while weaker moves are still cut off cheaply.
+  RootAnalysis analyze(AnalysisRequest req) {
+    load(req.board, req.sideToMove);
+    final side = _side;
+    final roots = _legalRootMoves(side);
+    final lead = _material(side);
+    if (roots.isEmpty) {
+      return RootAnalysis(
+        legalMoves: 0,
+        bestScore: _inCheck(side) ? -_mate : 0,
+        depth: 0,
+        nodes: 0,
+        materialLead: lead,
+      );
+    }
+
+    // Which root move is the one that was played (0 = none / unknown)?
+    var played = 0;
+    final pf = req.playedFrom;
+    final pt = req.playedTo;
+    if (pf != null && pt != null) {
+      final f = pf.row * 8 + pf.col;
+      final t = pt.row * 8 + pt.col;
+      for (final m in roots) {
+        if ((m & 63) == f && ((m >> 6) & 63) == t) {
+          played = m;
+          break;
+        }
+      }
+    }
+
+    _initTable(req.maxDepth);
+    var pieces = 0;
+    for (var sq = 0; sq < 64; sq++) {
+      final t = b[sq].abs();
+      if (t >= 2 && t <= 5) pieces++;
+    }
+    _extendPushes = pieces <= 4;
+
+    // Did the played move give up (or win) material, compared with passing?
+    var swing = 0;
+    if (played != 0) {
+      final baseline = _inCheck(side) ? lead : -_qMat(-_inf, _inf, 0, -side);
+      _make(played, 0, side);
+      final after = -_qMat(-_inf, _inf, 1, -side);
+      _unmake(played, 0, side);
+      swing = after - baseline;
+    }
+
+    final order = List<int>.of(roots)
+      ..sort((a, c) => _staticOrder(c).compareTo(_staticOrder(a)));
+
+    _limitMs = 1 << 30;
+    _nodeLimit = req.maxNodes;
+    _clock
+      ..reset()
+      ..start();
+    _stopped = false;
+    _nodes = 0;
+    _killer0.fillRange(0, _maxPly, 0);
+    _killer1.fillRange(0, _maxPly, 0);
+    _history.fillRange(0, _history.length, 0);
+
+    RootAnalysis? last;
+
+    for (var depth = 1; depth <= req.maxDepth; depth++) {
+      // Depths 1 and 2 are always completed so there is always a result.
+      _nodeLimitActive = depth > 2;
+
+      var best = -_inf;
+      var second = -_inf;
+      var bestMove = 0;
+      var secondMove = 0;
+      var playedScore = 0;
+      var playedExact = false;
+      var aborted = false;
+
+      for (final m in order) {
+        final alpha = second; // only a score above the runner-up matters
+        _make(m, 0, side);
+        final score = -_negamax(depth - 1, -_inf, -alpha, 1, -side);
+        _unmake(m, 0, side);
+        if (_stopped) {
+          aborted = true;
+          break;
+        }
+        // A score above [alpha] is exact; otherwise it is just an upper bound.
+        if (m == played) {
+          playedScore = score;
+          playedExact = score > alpha;
+        }
+        if (score > best) {
+          second = best;
+          secondMove = bestMove;
+          best = score;
+          bestMove = m;
+        } else if (score > second) {
+          second = score;
+          secondMove = m;
+        }
+      }
+
+      // The played move ranked below the top two: its score is only a bound,
+      // so search it again with a full window for an exact value.
+      if (!aborted && played != 0 && !playedExact) {
+        _make(played, 0, side);
+        final s = -_negamax(depth - 1, -_inf, _inf, 1, -side);
+        _unmake(played, 0, side);
+        if (_stopped) {
+          aborted = true;
+        } else {
+          playedScore = s;
+          playedExact = true;
+        }
+      }
+
+      // Out of budget part-way through this depth: keep the previous one.
+      if (aborted) break;
+
+      last = RootAnalysis(
+        legalMoves: roots.length,
+        bestScore: best,
+        bestFrom: Position((bestMove & 63) >> 3, bestMove & 7),
+        bestTo: Position(((bestMove >> 6) & 63) >> 3, (bestMove >> 6) & 7),
+        secondScore: second > -_inf ? second : null,
+        playedScore: played == 0 ? null : playedScore,
+        materialSwing: swing,
+        materialLead: lead,
+        depth: depth,
+        nodes: _nodes,
+      );
+
+      // Best move first (then the runner-up) makes the next depth prune better.
+      order.remove(bestMove);
+      order.insert(0, bestMove);
+      if (secondMove != 0) {
+        order.remove(secondMove);
+        order.insert(1, secondMove);
+      }
+
+      // A forced mate (either way) cannot be improved by searching deeper.
+      if (best.abs() >= _mate - 100) break;
+    }
+    _nodeLimitActive = false;
+
+    if (last != null) return last;
+
+    // Cannot happen (depths 1-2 always finish), but never return nothing.
+    final first = order.first;
+    return RootAnalysis(
+      legalMoves: roots.length,
+      bestScore: _eval(side),
+      bestFrom: Position((first & 63) >> 3, first & 7),
+      bestTo: Position(((first >> 6) & 63) >> 3, (first >> 6) & 7),
+      materialSwing: swing,
+      materialLead: lead,
+      depth: 0,
+      nodes: _nodes,
+    );
   }
 
   /// True when only kings and pawns are left on the board.

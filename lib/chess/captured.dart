@@ -67,3 +67,59 @@ Map<PieceType, int> _countsOf(Board board, PieceColor color) {
   }
   return counts;
 }
+
+/// One row of the captured-pieces tray: [count] pieces of the same [type].
+class CapturedGroup {
+  const CapturedGroup(this.type, this.count);
+  final PieceType type;
+  final int count;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CapturedGroup && other.type == type && other.count == count;
+
+  @override
+  int get hashCode => Object.hash(type, count);
+
+  @override
+  String toString() => 'CapturedGroup($type x$count)';
+}
+
+/// [capturedPiecesOf] grouped by piece type, most valuable first (queens,
+/// rooks, bishops, knights, pawns). Counts can exceed the usual start-of-game
+/// numbers once pawns have promoted, e.g. a side that lost three queens shows
+/// `queen x3`. Types with nothing captured are left out.
+List<CapturedGroup> capturedGroupsOf(Board board, PieceColor color,
+    {Board? startBoard}) {
+  final counts = <PieceType, int>{};
+  for (final t in capturedPiecesOf(board, color, startBoard: startBoard)) {
+    counts[t] = (counts[t] ?? 0) + 1;
+  }
+  return [
+    for (final t in _order)
+      if ((counts[t] ?? 0) > 0) CapturedGroup(t, counts[t]!),
+  ];
+}
+
+/// Pieces [capturer] has taken, read from the move list instead of the
+/// position. [capturedPerPly] holds, for every move in order, the type of the
+/// piece it captured (null for a quiet move); White always moves first, so
+/// even indexes are White's moves.
+///
+/// This is the exact record: a pawn that promoted to a queen and was then
+/// captured counts as a *queen*, which the position alone cannot tell apart
+/// from a captured pawn.
+List<CapturedGroup> capturedGroupsFromMoves(
+    List<PieceType?> capturedPerPly, PieceColor capturer) {
+  final counts = <PieceType, int>{};
+  final first = capturer == PieceColor.white ? 0 : 1;
+  for (var i = first; i < capturedPerPly.length; i += 2) {
+    final t = capturedPerPly[i];
+    if (t == null || t == PieceType.king) continue;
+    counts[t] = (counts[t] ?? 0) + 1;
+  }
+  return [
+    for (final t in _order)
+      if ((counts[t] ?? 0) > 0) CapturedGroup(t, counts[t]!),
+  ];
+}

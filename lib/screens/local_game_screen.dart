@@ -4,15 +4,21 @@ import 'package:flutter/material.dart';
 
 import '../widgets/appearance_sheet.dart';
 import '../chess/models.dart';
+import '../analysis/analysis_cache.dart';
+import '../analysis/analysis_models.dart';
+import '../analysis/game_sources.dart';
+import '../analysis/move_class.dart';
 import '../chess/time_control.dart';
 import '../chess/notation.dart';
 import '../offline/local_game_controller.dart';
 import '../offline/offline_game.dart';
 import '../offline/offline_prefs.dart';
 import '../services/custom_board_store.dart';
+import '../services/game_history_store.dart';
 import '../services/models.dart' show MoveRecord;
 import '../theme/app_theme.dart';
 import '../theme/board_theme.dart';
+import '../widgets/analyze_game_button.dart';
 import '../widgets/board_flipper.dart';
 import '../widgets/chess_board.dart';
 import '../widgets/chess_piece_view.dart';
@@ -119,9 +125,12 @@ class _LocalGameScreenState extends State<LocalGameScreen>
     if (_autoRotate && !_c.isOver) _view = _game.turn;
   }
 
+  final HistoryRecorder _history = HistoryRecorder(GameMode.local);
+
   void _onGameChanged() {
     if (!mounted) return;
     setState(_faceSideToMove);
+    _history.update(isOver: _c.isOver, build: _analyzable);
   }
 
   void _setAutoRotate(bool value) {
@@ -306,6 +315,7 @@ class _LocalGameScreenState extends State<LocalGameScreen>
       name: color.label,
       color: color,
       board: _game.board,
+      capturedPerPly: [for (final m in _records) m.captured],
       startBoard: _c.initialBoard,
       isTurn: !_c.isOver && _game.turn == color,
       isYou: false,
@@ -398,8 +408,36 @@ class _LocalGameScreenState extends State<LocalGameScreen>
 
   Widget _banner() {
     final o = _outcome();
-    return o == null ? const SizedBox.shrink() : OutcomeBanner(outcome: o);
+    if (o == null) return const SizedBox.shrink();
+    return Column(
+      children: [
+        OutcomeBanner(outcome: o),
+        if (_game.moves.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          AnalyzeGameButton(
+            buildGame: _analyzable,
+            bottom: _view,
+            onClosed: () {
+              if (mounted) setState(() {});
+            },
+          ),
+        ],
+      ],
+    );
   }
+
+  AnalyzableGame _analyzable() => analyzableFromOffline(
+        _game,
+        whiteName: 'White',
+        blackName: 'Black',
+        // The clock can end a game the rules would not.
+        winner: _c.winner,
+        isOver: _c.isOver,
+      );
+
+  /// Review verdicts for the move list, once the game has been analysed.
+  List<MoveClass?>? get _classes =>
+      _c.isOver && _game.moves.isNotEmpty ? classesFor(_analyzable()) : null;
 
   Widget _options() {
     return GlassCard(
@@ -500,6 +538,7 @@ class _LocalGameScreenState extends State<LocalGameScreen>
                 const SizedBox(height: 14),
                 MoveHistoryCard(
                   moves: _records,
+                  classes: _classes,
                   height: (c.maxHeight * 0.3).clamp(100.0, 200.0),
                 ),
               ],
@@ -532,7 +571,11 @@ class _LocalGameScreenState extends State<LocalGameScreen>
             const SizedBox(height: 12),
             _options(),
             const SizedBox(height: 12),
-            MoveHistoryCard(moves: _records, height: 160),
+            MoveHistoryCard(
+                  moves: _records,
+                  height: 160,
+                  classes: _classes,
+                ),
             const SizedBox(height: 8),
           ],
         ),

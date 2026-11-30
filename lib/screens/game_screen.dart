@@ -5,13 +5,20 @@ import 'package:flutter/material.dart';
 import '../widgets/appearance_sheet.dart';
 import '../chess/chess_clock.dart';
 import '../chess/models.dart';
+import '../analysis/analysis_cache.dart';
+import '../analysis/analysis_models.dart';
+import '../analysis/game_sources.dart';
+import '../analysis/move_class.dart';
+import '../chess/initial_board.dart';
 import '../chess/move_validation.dart';
 import '../chess/notation.dart';
 import '../services/active_game_tracker.dart';
 import '../services/game_repository.dart';
+import '../services/game_history_store.dart';
 import '../services/models.dart';
 import '../theme/app_theme.dart';
 import '../theme/board_theme.dart';
+import '../widgets/analyze_game_button.dart';
 import '../widgets/chess_board.dart';
 import '../widgets/clock_display.dart';
 import '../widgets/game_info_card.dart';
@@ -141,7 +148,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     );
     _movesSub = _repo.watchMoves(widget.gameId).listen(
       (m) {
-        if (mounted) setState(() => _moves = m);
+        if (!mounted) return;
+        // When the other player leaves a finished game, the move history is
+        // deleted from the server. Keep our copy so the history and the game
+        // review stay available for as long as this screen is open.
+        if (m.isEmpty && _moves.isNotEmpty && (_game?.status.isOver ?? false)) {
+          return;
+        }
+        setState(() => _moves = m);
+        _recordHistory();
       },
       onError: (Object _) {},
     );
@@ -426,6 +441,20 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         _isStalemate = isStalemate(g.board, g.currentTurn);
       }
     });
+    _recordHistory();
+  }
+
+  bool _historyRequested = false;
+
+  /// Saves a finished game to the history once its full move list is here.
+  void _recordHistory() {
+    if (_historyRequested || !_canAnalyze || !_isParticipant) return;
+    _historyRequested = true;
+    unawaited(GameHistoryStore.record(
+      _analyzable(),
+      mode: GameMode.online,
+      me: _playerColor,
+    ));
   }
 
   // --------------------------------------------------------------- moves
@@ -817,6 +846,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       name: name,
       color: color,
       board: g.board,
+      // Exact record when the move list is in step with the board; if it lags
+      // behind (or was already deleted after the game) fall back to reading
+      // the position.
+      capturedPerPly: _moves.length == g.ply
+          ? [for (final m in _moves) m.captured]
+          : null,
       startBoard: g.initialBoard,
       isTurn: g.status == GameStatus.active && g.currentTurn == color,
       isYou: _isParticipant && color == _playerColor,
@@ -959,8 +994,49 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       );
     }
     if (o == null) return const SizedBox.shrink();
-    return _OutcomeBanner(outcome: o);
+    return Column(
+      children: [
+        _OutcomeBanner(outcome: o),
+        if (_canAnalyze) ...[
+          const SizedBox(height: 10),
+          AnalyzeGameButton(
+            buildGame: _analyzable,
+            bottom: _playerColor,
+            onClosed: () {
+              if (mounted) setState(() {});
+            },
+          ),
+        ],
+      ],
+    );
   }
+
+  /// A finished game whose full move list is available can be reviewed.
+  bool get _canAnalyze {
+    final g = _game;
+    return g != null &&
+        g.status.isOver &&
+        _moves.isNotEmpty &&
+        _moves.length == g.ply;
+  }
+
+  AnalyzableGame _analyzable() {
+    final g = _game!;
+    return analyzableFromRecords(
+      startBoard: g.initialBoard ?? createInitialBoard(),
+      moves: _moves,
+      whiteName: g.whitePlayerName,
+      blackName: g.blackPlayerName ?? 'Black',
+      winner: g.winner == 'white'
+          ? PieceColor.white
+          : (g.winner == 'black' ? PieceColor.black : null),
+      isOver: g.status.isOver,
+    );
+  }
+
+  /// Review verdicts for the move list, once the game has been analysed.
+  List<MoveClass?>? get _classes =>
+      _canAnalyze ? classesFor(_analyzable()) : null;
 
   Widget _infoCard() {
     final g = _game!;
@@ -1052,6 +1128,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                 const SizedBox(height: 14),
                 MoveHistoryCard(
                   moves: _moves,
+                  classes: _classes,
                   height: (c.maxHeight * 0.3).clamp(100.0, 200.0),
                 ),
               ],
@@ -1086,7 +1163,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
             const SizedBox(height: 12),
             _actions(),
             const SizedBox(height: 12),
-            MoveHistoryCard(moves: _moves, height: 160),
+            MoveHistoryCard(
+                  moves: _moves,
+                  height: 160,
+                  classes: _classes,
+                ),
             const SizedBox(height: 8),
           ],
         ),

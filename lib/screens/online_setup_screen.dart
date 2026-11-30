@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../chess/time_control.dart';
+import '../lan/lan_protocol.dart' show LanColorChoice;
 import '../offline/offline_prefs.dart';
 import '../services/custom_board_store.dart';
 import '../theme/app_theme.dart';
@@ -31,6 +32,7 @@ class OnlineSetupScreen extends StatefulWidget {
 
 class _OnlineSetupScreenState extends State<OnlineSetupScreen> {
   TimeControl? _timeControl;
+  LanColorChoice _color = LanColorChoice.random;
   bool _loaded = false;
 
   bool get _quick => widget.mode == OnlineMode.quick;
@@ -55,6 +57,7 @@ class _OnlineSetupScreenState extends State<OnlineSetupScreen> {
         mode: widget.mode,
         timeControl: _timeControl,
         customBoard: widget.customBoard,
+        hostColor: _color,
       ),
     ));
   }
@@ -123,6 +126,29 @@ class _OnlineSetupScreenState extends State<OnlineSetupScreen> {
                           ),
                         ],
                       ),
+                      if (!_quick) ...[
+                        const SizedBox(height: 22),
+                        const Text(
+                          'YOU PLAY',
+                          style: TextStyle(
+                            fontSize: 12,
+                            letterSpacing: 1.2,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SegmentedButton<LanColorChoice>(
+                          showSelectedIcon: false,
+                          segments: [
+                            for (final c in LanColorChoice.values)
+                              ButtonSegment(value: c, label: Text(c.label)),
+                          ],
+                          selected: {_color},
+                          onSelectionChanged: (s) =>
+                              setState(() => _color = s.first),
+                        ),
+                      ],
                       const SizedBox(height: 22),
                       const Text(
                         'TIME CONTROL',

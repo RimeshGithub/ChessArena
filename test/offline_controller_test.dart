@@ -1,6 +1,7 @@
 import 'package:chess_arena/ai/ai_engine.dart';
 import 'package:chess_arena/ai/ai_service.dart';
 import 'package:chess_arena/chess/models.dart';
+import 'package:chess_arena/chess/initial_board.dart';
 import 'package:chess_arena/chess/notation.dart';
 import 'package:chess_arena/offline/offline_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -35,6 +36,26 @@ Future<void> settle([int ms = 200]) =>
 
 void main() {
   group('OfflineGameController', () {
+    test('custom board: starts from it and restart returns to it', () async {
+      final custom = createInitialBoard();
+      custom[6][4] = null; // a board with White's e-pawn missing
+      final c = OfflineGameController(
+        playerColor: PieceColor.white,
+        difficulty: AiDifficulty.easy,
+        initialBoard: custom,
+        ai: AiService(engine: _SlowEngine(const Duration(milliseconds: 20))),
+        minThinkTime: Duration.zero,
+      );
+      expect(c.game.board[6][4], isNull);
+      expect(c.playerMove(sq('d2'), sq('d4')), isTrue);
+      await settle();
+      c.restart();
+      expect(c.game.moves, isEmpty);
+      expect(c.game.board[6][4], isNull);
+      expect(c.game.board[6][3], isNotNull); // d-pawn back home
+      c.dispose();
+    });
+
     test('White: player moves, then the computer answers with a legal move',
         () async {
       final c = make(PieceColor.white);

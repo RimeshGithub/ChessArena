@@ -165,6 +165,72 @@ Notes:
 a Stockfish wrapper) and change the default in `lib/ai/ai_service.dart`; the
 board, rules, offline controller and multiplayer code don't change.
 
+### Game Review (post-game analysis)
+
+Every finished game — against the computer, pass-and-play, Wi-Fi/hotspot or
+online — shows a **Game review** button under the result banner. It analyses
+every move with the built-in engine and opens a review screen:
+
+- **Move classes** with Chess.com-style badges beside every move (in the review
+  and, afterwards, in the in-game move list): Brilliant `!!`, Great `!`, Best,
+  Excellent, Good, Inaccuracy `?!`, Mistake `?`, Blunder `??` and Miss.
+- **Accuracy** for White and Black (0–100 %), average centipawn loss, and a
+  table counting each class per player.
+- **Move-by-move evaluation:** eval bar and board that step through the game
+  (buttons, tapping a move, tapping/dragging the graph, or ← → keys on desktop),
+  an evaluation graph with the notable moves marked, and the engine's preferred
+  move drawn as an arrow.
+- **Missed opportunities:** every miss, mistake and blunder with what was
+  missed ("Missed a forced mate in 2 — Qxh7+ was best"); tap one to jump to it.
+- **Depth:** Quick (4), Standard (6, default) or Deep (8) plies. The search is
+  bounded by depth and node count, never by the clock, so the same game gives
+  the same review on every device. Positions are shared out between background
+  isolates, so the UI stays smooth.
+
+How a move is judged: the engine scores the position before the move (best
+move), and the move that was actually played, **searched to the same depth**.
+Scores become *win chances* (so +1.0 matters more in a level game than at
++9.0), and the drop in win chance — "expected points lost" — decides the class:
+
+| Class | Rule (expected points lost unless noted) |
+| --- | --- |
+| Best / Excellent / Good | engine's best (or ≈0) / < 0.02 / < 0.05 |
+| Inaccuracy / Mistake / Blunder | < 0.10 / < 0.20 / ≥ 0.20 |
+| Great | essentially best **and** the runner-up is ≥ 0.15 worse (an only move); not a recapture, a free capture or a mating blow |
+| Brilliant | best or within 0.02, gives up ≥ 150 cp of material after the obvious exchanges (a real sacrifice), still ≥ 45 % afterwards, and you were not already winning |
+| Miss | lost ≥ 0.10 (or missed a forced mate) while the best move was clearly winning (≥ 70 %) and you are still roughly level or better; if the game is thrown away it is a Blunder instead |
+
+Accuracy uses the published Lichess win-chance and accuracy formulas (the
+volatility-weighted mean and harmonic mean of the move accuracies). Chess.com's
+own CAPS system is proprietary, so percentages will not match theirs exactly.
+All thresholds live in `lib/analysis/move_classifier.dart`.
+
+Limits: the review is only as good as the built-in engine (a shallow
+material-and-position evaluator, not Stockfish — implement the same
+`analyzePosition` contract to swap it), there is no opening-book class, and
+under-promotions are scored as queen promotions. Online games can only be
+reviewed while their move list is still available (it is deleted when the
+players leave).
+
+### Game History
+
+The **history** button on the main menu (next to the sound and theme buttons)
+lists every finished game saved on this device: opponent, mode (vs Computer,
+Pass & play, Hotspot, Online), number of moves, date and result (Won / Lost /
+Draw). From there you can:
+
+- **Review** any game (opens the Game Review above; once reviewed, the
+  accuracy of both players is shown on the card);
+- **Delete** one game, or **Delete all** — both ask for confirmation.
+
+Games are saved automatically the moment they end (checkmate, draw, clock,
+resignation, or the opponent leaving), exactly once; if a finished game is
+undone or resumed it is taken out of the history again. A Hotspot game that
+ends because the connection dropped is not saved. History lives in
+SharedPreferences (`game_history_v1`) and keeps the latest 100 games. Online
+games are saved on this device when they finish, so they can be reviewed even
+after the server deletes them.
+
 ## 1. Firebase project
 
 1. Create a project at <https://console.firebase.google.com>.
@@ -284,10 +350,15 @@ lib/
   chess/      rules engine (pure Dart): models, move validation, notation,
               time controls, chess clock, timeout rules
   ai/         computer opponent: engine interface, minimax engine, service
+              (also `analyzePosition`, the single-position search the game
+              review uses)
+  analysis/   game review (pure Dart): move classes, win-chance/accuracy maths,
+              classifier, SAN, background analysis job, result cache
   offline/    local game rules (draws, undo), vs-Computer + two-player controllers
   lan/        Wi-Fi / hotspot play (pure Dart, dart:io only): wire protocol, TCP
               connection with heartbeat, UDP room discovery, host/guest session
-  services/   Firestore repository, local name store, data models
+  services/   Firestore repository, local name store, data models, saved game
+              history
   screens/    name entry, lobby, game
   widgets/    board, pieces, player bars, status card, move history
   theme/      colors + Material 3 theme

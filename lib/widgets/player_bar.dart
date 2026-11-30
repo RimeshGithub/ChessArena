@@ -17,6 +17,7 @@ class PlayerBar extends StatelessWidget {
     required this.isYou,
     this.clock,
     this.startBoard,
+    this.capturedPerPly,
     this.online,
     this.offlineNote,
   });
@@ -30,6 +31,13 @@ class PlayerBar extends StatelessWidget {
   /// The position the game started from; null for the standard start. Used
   /// so custom boards show the right captured pieces.
   final Board? startBoard;
+
+  /// The captured piece type of every move played so far, in order (null for
+  /// moves that captured nothing). When given, the captured tray is read from
+  /// this exact record, so a promoted piece that is captured shows as that
+  /// piece rather than as a pawn. Without it the tray is worked out from the
+  /// position alone.
+  final List<PieceType?>? capturedPerPly;
 
   /// Online status of this player in a live online game: true = online,
   /// false = offline, null = don't show a status (local / computer games,
@@ -45,7 +53,10 @@ class PlayerBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Pieces of the *opponent's* colour that this player has captured.
-    final captured = capturedPiecesOf(board, color.opposite, startBoard: startBoard);
+    final moves = capturedPerPly;
+    final captured = moves != null
+        ? capturedGroupsFromMoves(moves, color)
+        : capturedGroupsOf(board, color.opposite, startBoard: startBoard);
     final initial = name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase();
 
     return AnimatedContainer(
@@ -149,14 +160,10 @@ class PlayerBar extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    for (final t in captured)
-                      Align(
-                        widthFactor: 0.62,
-                        heightFactor: 1.0,
-                        child:
-                            PieceGlyph(type: t, color: color.opposite, size: 26),
-                      ),
-                    if (captured.isNotEmpty) const SizedBox(width: 10),
+                    for (final g in captured) ...[
+                      _CapturedGroupView(group: g, color: color.opposite),
+                      const SizedBox(width: 8),
+                    ],
                   ],
                 ),
               ),
@@ -212,6 +219,34 @@ class _PulseDotState extends State<_PulseDot>
           ],
         ),
       ),
+    );
+  }
+}
+
+/// One captured piece type: a single piece, with a "x2", "x3"... count next
+/// to it when more than one of that type was captured.
+class _CapturedGroupView extends StatelessWidget {
+  const _CapturedGroupView({required this.group, required this.color});
+
+  final CapturedGroup group;
+  final PieceColor color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        PieceGlyph(type: group.type, color: color, size: 26),
+        if (group.count > 1)
+          Text(
+            '\u00d7${group.count}',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textMuted,
+            ),
+          ),
+      ],
     );
   }
 }

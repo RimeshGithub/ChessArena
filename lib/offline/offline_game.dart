@@ -65,6 +65,7 @@ class _Snapshot {
 class OfflineGame {
   OfflineGame() {
     _board = createInitialBoard();
+    _startBoard = copyBoard(_board);
     _turn = PieceColor.white;
     _recordPosition();
   }
@@ -76,6 +77,8 @@ class OfflineGame {
     int halfmoveClock = 0,
   }) {
     _board = copyBoard(board);
+    _startBoard = copyBoard(board);
+    _startTurn = turn;
     _turn = turn;
     _halfmoveClock = halfmoveClock;
     _recordPosition();
@@ -83,6 +86,8 @@ class OfflineGame {
   }
 
   late Board _board;
+  late Board _startBoard;
+  PieceColor _startTurn = PieceColor.white;
   late PieceColor _turn;
   int _halfmoveClock = 0; // plies since the last capture or pawn move
   Position? _lastFrom;
@@ -98,6 +103,10 @@ class OfflineGame {
 
   Board get board => _board;
   PieceColor get turn => _turn;
+
+  /// The position the game began from (for replaying / analysing it).
+  Board get startBoard => _startBoard;
+  PieceColor get startTurn => _startTurn;
   List<OfflineMove> get moves => List.unmodifiable(_moves);
   Position? get lastFrom => _lastFrom;
   Position? get lastTo => _lastTo;

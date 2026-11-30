@@ -15,6 +15,9 @@ Board play(Board b, String from, String to) {
 }
 
 void main() {
+  capturedGroupTests();
+  customBoardCapturedTests();
+  capturedFromMovesTests();
   test('white has 20 legal opening moves', () {
     final b = createInitialBoard();
     var total = 0;
@@ -72,5 +75,77 @@ void main() {
   test('algebraic notation', () {
     expect(positionToAlgebraic(const Position(7, 4)), 'e1');
     expect(algebraicToPosition('a8'), const Position(0, 0));
+  });
+}
+
+void capturedGroupTests() {
+  group('capturedGroupsOf', () {
+    test('groups by type, most valuable first', () {
+      final b = createInitialBoard();
+      b[1][0] = b[1][1] = b[1][2] = null; // 3 black pawns
+      b[0][0] = null; // a black rook
+      b[0][1] = null; // a black knight
+      expect(capturedGroupsOf(b, PieceColor.black), const [
+        CapturedGroup(PieceType.rook, 1),
+        CapturedGroup(PieceType.knight, 1),
+        CapturedGroup(PieceType.pawn, 3),
+      ]);
+    });
+
+    test('promoted pieces are not shown as captured', () {
+      final b = createInitialBoard();
+      // White promoted two pawns to queens and has no pawns on a/b.
+      b[6][0] = const ChessPiece(PieceType.queen, PieceColor.white);
+      b[6][1] = const ChessPiece(PieceType.queen, PieceColor.white);
+      expect(capturedGroupsOf(b, PieceColor.white), isEmpty);
+    });
+
+    test('a captured original queen shows as one queen', () {
+      final b = createInitialBoard();
+      b[7][3] = null; // the original queen
+      expect(capturedGroupsOf(b, PieceColor.white),
+          const [CapturedGroup(PieceType.queen, 1)]);
+    });
+  });
+}
+
+void customBoardCapturedTests() {
+  test('custom board: pieces never placed are not shown as lost', () {
+    final start = List.generate(8, (_) => List<ChessPiece?>.filled(8, null));
+    start[0][4] = const ChessPiece(PieceType.king, PieceColor.black);
+    start[7][4] = const ChessPiece(PieceType.king, PieceColor.white);
+    start[7][0] = const ChessPiece(PieceType.rook, PieceColor.white);
+    expect(capturedGroupsOf(start, PieceColor.white, startBoard: start),
+        isEmpty);
+    final after = List.generate(8, (r) => List<ChessPiece?>.from(start[r]));
+    after[7][0] = null; // the one rook placed gets captured
+    expect(capturedGroupsOf(after, PieceColor.white, startBoard: start),
+        const [CapturedGroup(PieceType.rook, 1)]);
+  });
+}
+
+void capturedFromMovesTests() {
+  test('a captured promoted queen is shown as a queen, not a pawn', () {
+    // ply: 0 W quiet, 1 B quiet, 2 W quiet, 3 B captures a (promoted) queen
+    const plies = <PieceType?>[null, null, null, PieceType.queen];
+    expect(capturedGroupsFromMoves(plies, PieceColor.black),
+        const [CapturedGroup(PieceType.queen, 1)]);
+    expect(capturedGroupsFromMoves(plies, PieceColor.white), isEmpty);
+  });
+
+  test('groups captures by type for each side', () {
+    const plies = <PieceType?>[
+      PieceType.pawn, // W takes a pawn
+      PieceType.pawn, // B takes a pawn
+      PieceType.queen, // W takes a queen (promoted earlier)
+      null,
+      PieceType.pawn, // W takes a pawn
+    ];
+    expect(capturedGroupsFromMoves(plies, PieceColor.white), const [
+      CapturedGroup(PieceType.queen, 1),
+      CapturedGroup(PieceType.pawn, 2),
+    ]);
+    expect(capturedGroupsFromMoves(plies, PieceColor.black),
+        const [CapturedGroup(PieceType.pawn, 1)]);
   });
 }

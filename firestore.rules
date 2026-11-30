@@ -17,6 +17,14 @@ service cloud.firestore {
             && d.get('time_increment_ms', 0) <= 180000);
     }
 
+    // A move raises `ply` by exactly one, and only on a live game. This is
+    // what stops a stale client from playing on top of a newer position.
+    function plyOk(n, o) {
+      return n.get('ply', 0) == o.get('ply', 0)
+        || (n.get('ply', 0) == o.get('ply', 0) + 1
+            && o.game_status == 'active');
+    }
+
     match /games/{gameId} {
       allow read: if true;
 
@@ -28,15 +36,22 @@ service cloud.firestore {
         && request.resource.data.board_state.size() == 64
         && validTime(request.resource.data);
 
-      // The creator can never be swapped out.
-      allow update: if request.resource.data.white_player_name
-                       == resource.data.white_player_name
+      // The creator can never be swapped out. The one exception: a private
+      // room's creator who chose to play Black trades seats with the guest
+      // as that guest joins (the creator moves from White to Black).
+      allow update: if (request.resource.data.white_player_name
+                        == resource.data.white_player_name
+                        || (resource.data.game_status == 'waiting'
+                            && resource.data.get('is_private', false) == true
+                            && request.resource.data.black_player_name
+                               == resource.data.white_player_name))
         && request.resource.data.board_state.size() == 64
         // The time control is fixed for the life of the game.
         && request.resource.data.get('time_initial_ms', null)
            == resource.data.get('time_initial_ms', null)
         && request.resource.data.get('time_increment_ms', null)
-           == resource.data.get('time_increment_ms', null);
+           == resource.data.get('time_increment_ms', null)
+        && plyOk(request.resource.data, resource.data);
 
       allow delete: if true;
 

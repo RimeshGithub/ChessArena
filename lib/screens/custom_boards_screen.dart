@@ -6,12 +6,13 @@ import '../widgets/board_editor_grid.dart';
 import '../widgets/glass_card.dart';
 import 'custom_board_editor_screen.dart';
 import 'lan_menu_screen.dart';
+import 'offline_setup_screen.dart';
 import 'local_setup_screen.dart';
 import 'online_setup_screen.dart';
 import 'online_waiting_screen.dart';
 
 /// Custom Board Mode: the user's saved boards, with create / edit / delete and
-/// three ways to play any of them.
+/// four ways to play any of them.
 class CustomBoardsScreen extends StatefulWidget {
   const CustomBoardsScreen({super.key, required this.playerName});
 
@@ -97,11 +98,12 @@ class _CustomBoardsScreenState extends State<CustomBoardsScreen> {
   Future<void> _play(CustomBoard board) async {
     final choice = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -111,6 +113,16 @@ class _CustomBoardsScreenState extends State<CustomBoardsScreen> {
                   style: const TextStyle(
                       fontSize: 19, fontWeight: FontWeight.w800)),
               const SizedBox(height: 12),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+                leading: const Icon(Icons.smart_toy_outlined,
+                    color: AppColors.gold),
+                title: const Text('Play vs Computer',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Challenge the AI on this board'),
+                onTap: () => Navigator.pop(ctx, 'computer'),
+              ),
               ListTile(
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14)),
@@ -137,7 +149,7 @@ class _CustomBoardsScreenState extends State<CustomBoardsScreen> {
                     borderRadius: BorderRadius.circular(14)),
                 leading: const Icon(Icons.wifi_tethering_rounded,
                     color: AppColors.gold),
-                title: const Text('Wi-Fi / Hotspot Multiplayer',
+                title: const Text('Hotspot Multiplayer',
                     style: TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: const Text(
                     'Play against someone on the same Wi-Fi or hotspot'),
@@ -150,7 +162,14 @@ class _CustomBoardsScreenState extends State<CustomBoardsScreen> {
       ),
     );
     if (!mounted || choice == null) return;
-    if (choice == 'local') {
+    if (choice == 'computer') {
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => OfflineSetupScreen(
+          playerName: widget.playerName,
+          customBoard: board,
+        ),
+      ));
+    } else if (choice == 'local') {
       await Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => LocalSetupScreen(customBoard: board),
       ));
@@ -214,8 +233,8 @@ class _CustomBoardsScreenState extends State<CustomBoardsScreen> {
                       const SizedBox(height: 6),
                       const Text(
                         'Design your own custom board, save it, then play it '
-                        'with a friend on this device, online with a Game ID, or over '
-                        'Wi-Fi / hotspot.',
+                        'against the computer, with a friend on this device, '
+                        'online with a Game ID, or over Wi-Fi / hotspot.',
                         style:
                             TextStyle(color: AppColors.textMuted, height: 1.35),
                       ),

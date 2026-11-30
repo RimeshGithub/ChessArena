@@ -4,14 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../chess/models.dart';
+import '../analysis/analysis_cache.dart';
+import '../analysis/analysis_models.dart';
+import '../analysis/game_sources.dart';
+import '../analysis/move_class.dart';
 import '../chess/notation.dart';
 import '../lan/lan_discovery.dart';
 import '../lan/lan_game_session.dart';
 import '../lan/lan_protocol.dart';
 import '../offline/offline_game.dart';
+import '../services/game_history_store.dart';
 import '../services/models.dart' show MoveRecord;
 import '../theme/app_theme.dart';
 import '../theme/board_theme.dart';
+import '../widgets/analyze_game_button.dart';
 import '../widgets/chess_board.dart';
 import '../widgets/chess_piece_view.dart';
 import '../widgets/clock_display.dart';
@@ -75,8 +81,16 @@ class _LanGameScreenState extends State<LanGameScreen> {
     super.dispose();
   }
 
+  final HistoryRecorder _history = HistoryRecorder(GameMode.lan);
+
   void _onChanged() {
     if (mounted) setState(() {});
+    // A dropped connection is not a finished game, so it is not saved.
+    _history.update(
+      isOver: _s.isOver && _s.manualEnd != LanEnd.connectionLost,
+      build: _analyzable,
+      me: _me,
+    );
   }
 
   // ---------------------------------------------------------------- derived
@@ -457,6 +471,7 @@ class _LanGameScreenState extends State<LanGameScreen> {
       name: mine ? _s.myName : _s.opponentLabel,
       color: color,
       board: _game.board,
+      capturedPerPly: [for (final m in _records) m.captured],
       startBoard: _s.customBoard,
       isTurn: !_s.isOver && _game.turn == color,
       isYou: mine,
@@ -537,6 +552,16 @@ class _LanGameScreenState extends State<LanGameScreen> {
       return Column(
         children: [
           OutcomeBanner(outcome: o),
+          if (_game.moves.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            AnalyzeGameButton(
+              buildGame: _analyzable,
+              bottom: _me,
+              onClosed: () {
+                if (mounted) setState(() {});
+              },
+            ),
+          ],
           if (!_s.opponentConnected && _s.manualEnd == null)
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -569,6 +594,19 @@ class _LanGameScreenState extends State<LanGameScreen> {
 
     return const SizedBox.shrink();
   }
+
+  AnalyzableGame _analyzable() => analyzableFromOffline(
+        _game,
+        whiteName: _me == PieceColor.white ? _s.myName : _s.opponentLabel,
+        blackName: _me == PieceColor.white ? _s.opponentLabel : _s.myName,
+        // Resignations, the clock and a player leaving also end a game.
+        winner: _s.winner,
+        isOver: _s.isOver,
+      );
+
+  /// Review verdicts for the move list, once the game has been analysed.
+  List<MoveClass?>? get _classes =>
+      _s.isOver && _game.moves.isNotEmpty ? classesFor(_analyzable()) : null;
 
   /// "Name (White) vs Name (Black)" card, like the online game.
   Widget _versus() {
@@ -697,6 +735,7 @@ class _LanGameScreenState extends State<LanGameScreen> {
                 const SizedBox(height: 14),
                 MoveHistoryCard(
                   moves: _records,
+                  classes: _classes,
                   height: (c.maxHeight * 0.3).clamp(100.0, 200.0),
                 ),
               ],
@@ -729,7 +768,11 @@ class _LanGameScreenState extends State<LanGameScreen> {
             const SizedBox(height: 12),
             _actions(),
             const SizedBox(height: 12),
-            MoveHistoryCard(moves: _records, height: 160),
+            MoveHistoryCard(
+                  moves: _records,
+                  height: 160,
+                  classes: _classes,
+                ),
             const SizedBox(height: 8),
           ],
         ),

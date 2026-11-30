@@ -6,6 +6,7 @@ import '../services/sound_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/glass_card.dart';
 import 'custom_boards_screen.dart';
+import 'game_history_screen.dart';
 import 'lan_menu_screen.dart';
 import 'local_setup_screen.dart';
 import 'offline_setup_screen.dart';
@@ -60,11 +61,18 @@ class LobbyScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
+                      IconButton.filledTonal(
+                        tooltip: 'Game history',
+                        onPressed: () =>
+                            _push(context, const GameHistoryScreen()),
+                        icon: const Icon(Icons.history_rounded),
+                      ),
+                      const SizedBox(width: 8),
                       const AppearanceButton(),
                     ],
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 8),
                 const Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -77,12 +85,11 @@ class LobbyScreen extends StatelessWidget {
                 Center(child: _playerChip()),
                 const SizedBox(height: 25),
                 _ModeButton(
-                  icon: Icons.public_rounded,
-                  title: 'Online Multiplayer',
-                  subtitle: 'Play with anyone in the world or create a private game',
-                  badge: 'Internet',
-                  onTap: () =>
-                      _push(context, OnlineMenuScreen(playerName: playerName)),
+                  icon: Icons.smart_toy_outlined,
+                  title: 'Play vs Computer',
+                  subtitle: 'Play against the AI engine at your level',
+                  badge: 'Offline',
+                  onTap: () => _push(context, OfflineSetupScreen(playerName: playerName)),
                 ),
                 const SizedBox(height: 10),
                 _ModeButton(
@@ -94,6 +101,15 @@ class LobbyScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 _ModeButton(
+                  icon: Icons.public_rounded,
+                  title: 'Online Multiplayer',
+                  subtitle: 'Play with anyone in the world or create a private game',
+                  badge: 'Internet',
+                  onTap: () =>
+                      _push(context, OnlineMenuScreen(playerName: playerName)),
+                ),
+                const SizedBox(height: 10),
+                _ModeButton(
                   icon: Icons.wifi_tethering_rounded,
                   title: 'Hotspot Multiplayer',
                   subtitle:
@@ -101,14 +117,6 @@ class LobbyScreen extends StatelessWidget {
                   badge: 'Offline',
                   onTap: () =>
                       _push(context, LanMenuScreen(playerName: playerName)),
-                ),
-                const SizedBox(height: 10),
-                _ModeButton(
-                  icon: Icons.smart_toy_outlined,
-                  title: 'Play vs Computer',
-                  subtitle: 'Play against the AI engine at your level',
-                  badge: 'Offline',
-                  onTap: () => _push(context, OfflineSetupScreen(playerName: playerName)),
                 ),
                 const SizedBox(height: 10),
                 _ModeButton(
